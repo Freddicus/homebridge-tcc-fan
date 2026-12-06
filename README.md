@@ -1,6 +1,6 @@
 # homebridge-tcc-fan-plus
 
-Homebridge platform plugin for controlling the fan on Honeywell Total Connect Comfort (TCC) thermostats. Supports Homebridge v1.8+ and v2.0.
+Homebridge platform plugin for controlling the fan on Honeywell Total Connect Comfort (TCC) thermostats: all four TCC fan modes (Auto, On, Circulate and Follow Schedule) as HomeKit switches. Supports Homebridge v1.8+ and v2.
 
 Forked from [hacctarr/homebridge-tcc-fan](https://github.com/hacctarr/homebridge-tcc-fan) with additional fan mode switches.
 
@@ -25,7 +25,7 @@ If you are testing from a Git branch before publishing to npm:
 
 ```sh
 cd /var/lib/homebridge
-sudo PATH=/opt/homebridge/bin:$PATH /opt/homebridge/bin/npm install github:Freddicus/homebridge-tcc-fan#modernize
+sudo PATH=/opt/homebridge/bin:$PATH /opt/homebridge/bin/npm install github:Freddicus/homebridge-tcc-fan#<branch>
 sudo systemctl restart homebridge.service
 ```
 
@@ -83,7 +83,30 @@ All four TCC fan modes are exposed as stateful HomeKit switches. Exactly one swi
 | Circulate | 2 | Circulate |
 | Follow Schedule | 3 | Follow Schedule |
 
+Tapping a switch on activates that mode; the other switches turn off. Turning the active switch off returns the fan to Auto. Changes made at the thermostat or in the TCC app show up at the next refresh.
+
+## How it behaves
+
+- **Dynamic platform:** Homebridge caches the accessories, so they keep their place in the Home app across restarts. Devices added to `devices` appear on the next start; devices removed from it are removed from HomeKit. Turning a `show*` option off removes just that switch.
+- **Responsive switches:** a tap updates HomeKit right away and is sent to TCC in the background, in order. If TCC rejects it, the switches go back to the real mode and the error is logged.
+- **Sessions:** the plugin logs in once, reuses the session, and logs in again automatically when TCC expires it. If the login fails (wrong password, TCC down), it retries with a growing delay, from 30 seconds up to 15 minutes, instead of hammering the site.
+- **No Response** in the Home app means TCC hasn't answered yet since Homebridge started, or the thermostat reports no controllable fan.
+- **Not configured, no activity:** without a username, password and at least one device, the plugin stays idle.
+
+## Upgrading from 2.x
+
+3.0 converts the plugin from a static to a dynamic platform. No config changes are needed. The accessory keeps the same HomeKit identity (it is derived from the device name, as before), so rooms, scenes and automations carry over. Renaming a device in the config creates a new accessory, as it did in 2.x.
+
 ## Requirements
 
-- Node.js 18.15.0 or later
-- Homebridge 1.8.0 or later (including v2.0)
+- Node.js 22, 24 or 26 (the LTS releases Homebridge supports)
+- Homebridge 1.8.0 or later (including v2)
+
+## Development
+
+```sh
+npm install
+npm test
+```
+
+Tests use Node's built-in test runner against Homebridge's real API and HAP library, with the TCC network calls faked.

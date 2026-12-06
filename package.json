@@ -1,17 +1,20 @@
 {
   "name": "homebridge-tcc-fan-plus",
   "displayName": "TCC Fan Plus",
-  "version": "2.0.0",
-  "description": "Honeywell Total Connect Comfort Fan support for Homebridge - Alfred's fork with other fan mode switches.",
+  "version": "3.0.0",
+  "description": "Honeywell Total Connect Comfort (TCC) thermostat fan modes (Auto, On, Circulate, Follow Schedule) as HomeKit switches.",
   "license": "ISC",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"No tests specified\""
+    "test": "node --test \"test/*.test.mjs\""
   },
   "keywords": [
     "homebridge-plugin",
     "tcc",
-    "honeywell"
+    "honeywell",
+    "total connect comfort",
+    "fan",
+    "thermostat"
   ],
   "repository": {
     "type": "git",
@@ -21,8 +24,8 @@
     "url": "https://github.com/Freddicus/homebridge-tcc-fan/issues"
   },
   "engines": {
-    "node": ">=18.15.0",
-    "homebridge": "^1.8.0 || ^2.0.0-beta.0"
+    "node": "^22.0.0 || ^24.0.0 || ^26.0.0",
+    "homebridge": "^1.8.0 || ^2.0.0"
   },
   "dependencies": {
     "axios": "^1.7.0",
@@ -30,6 +33,13 @@
     "tough-cookie": "^4.1.0"
   },
   "devDependencies": {
-    "homebridge": "^2.0.0-beta.0"
-  }
+    "homebridge": "^2.0.0"
+  },
+  "files": [
+    "index.js",
+    "lib/",
+    "config.schema.json",
+    "README.md",
+    "CHANGELOG.md"
+  ]
 }
