@@ -5,10 +5,22 @@ Homebridge platform plugin for controlling Honeywell Total Connect Comfort (TCC)
 ## Project structure
 
 ```
-index.js          Platform + accessory logic (Homebridge API)
-lib/tcc.js        TCC HTTP client (login, CheckDataSession, setFanSwitch)
-config.schema.json Homebridge UI config form schema
+index.js            Dynamic platform (TccFanPlatform) + per-device logic (TccFanDevice)
+lib/tcc.js          TCC HTTP client: login() → Session { getDeviceData, setFanMode }
+config.schema.json  Homebridge UI config form schema
+test/*.test.mjs     node:test suites (npm test); real Homebridge API/HAP, faked TCC
 ```
+
+## Design (3.x, dynamic platform)
+
+- **UUIDs must stay `api.hap.uuid.generate('tcc-fan:' + device.name)`.** That is exactly what Homebridge generated for 2.x when this was a static platform (`createHAPAccessory`: `${platformType}:${uuid_base || displayName}`), so existing HomeKit accessories, rooms and automations carry over. Changing the formula orphans every user's accessory.
+- `configureAccessory` collects cached accessories; `didFinishLaunching` → `syncAccessories()` restores/adds/removes, then polls every `refresh` s.
+- Unconfigured (no username/password/devices) → log a warning and do nothing (Homebridge verification requirement).
+- Switch `onSet` is optimistic: update HomeKit now, queue the TCC POST per device (never drop taps), revert to `confirmedMode` on failure. Poll results are ignored while a command is pending and for 20 s after one if they disagree (TCC lags).
+- `onGet` throws `HapStatusError(SERVICE_COMMUNICATION_FAILURE)` until the first successful read.
+- `withSession()` retries once after re-login on `SessionExpiredError` / 401 / 403. Login failures back off 30 s → 15 min.
+- Never throw out of timers or event handlers; everything is caught and logged (verification requirement).
+- Homebridge verification criteria: https://github.com/homebridge/plugins/wiki/Verified-Plugins
 
 ## Fan modes
 
@@ -30,10 +42,13 @@ Four stateful switches are shown in HomeKit — exactly one is on at a time. Tap
   - `cmapi_cookie_privacy`, `notice_gdpr_prefs`, `notice_preferences`, `notice_behavior`
 - After a successful POST the server redirects to the dashboard — check that the response did NOT land back on the login page (which would mean bad credentials)
 
+**`CheckDataSession`:** an expired session answers with the login page (HTML), not JSON. `getDeviceData` throws `SessionExpiredError` when `latestData` is missing.
+
 **`SubmitControlScreenChanges` (fan mode POST):**
 - Returns a 302 redirect to `/portal/Device/Control/{deviceId}` after accepting the command — do NOT follow the redirect (`maxRedirects: 0`). The POST itself is the command; following the redirect causes a 30s hang.
 - Reuse the existing `session` object for commands. Only re-login as a fallback if the request fails.
 - All timeouts are 30s — the site is slow.
+- **A timeout does NOT mean the command failed:** TCC often applies the mode after the 30 s timeout (observed live 2026-12-06). On timeout the plugin keeps the requested state and schedules a refresh after the settle window; only a real error reverts the switches.
 
 ## Deployment (Raspberry Pi via hb-service)
 
@@ -42,7 +57,7 @@ Node and npm are at `/opt/homebridge/bin/` — NOT on the system PATH.
 ```sh
 # Install from GitHub branch
 cd /var/lib/homebridge
-sudo PATH=/opt/homebridge/bin:$PATH /opt/homebridge/bin/npm install github:Freddicus/homebridge-tcc-fan#modernize
+sudo PATH=/opt/homebridge/bin:$PATH /opt/homebridge/bin/npm install github:Freddicus/homebridge-tcc-fan#<branch>
 
 # Install from npm (after publishing)
 sudo PATH=/opt/homebridge/bin:$PATH /opt/homebridge/bin/npm install homebridge-tcc-fan-plus
@@ -82,3 +97,7 @@ Plugins install to `/var/lib/homebridge/node_modules/` — installing with `-g` 
 ## Publishing
 
 Auto-publishes to npm when a GitHub Release is created (`.github/workflows/npm-publish.yml`). Requires an `npm_token` secret in the repo settings.
+
+## Tests and CI
+
+`npm test` (Node's built-in runner, `test/*.test.mjs`). CI runs Node 22/24/26 (`.github/workflows/node.js.yml`). On the Pi, use `PATH=/opt/homebridge/bin:$PATH npm test`.

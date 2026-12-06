@@ -1,312 +1,462 @@
-// This platform integrates Honeywell TCC's Fan into homebridge
-//
-// Config example (in config.json):
-// {
-//     "platform": "tcc-fan",
-//     "name":     "Fan",
-//     "username" : "username/email",
-//     "password" : "password",
-//     "debug" : false,              - Optional
-//     "refresh": 60,                - Optional, seconds between updates
-//     "showFanControl": false,      - Optional, legacy on/off toggle (default: false)
-//     "showAuto": true,             - Optional, show Auto mode switch (default: true)
-//     "showOn": true,               - Optional, show On mode switch (default: true)
-//     "showCirculate": true,        - Optional, show Circulate mode switch (default: true)
-//     "showFollowSchedule": true,   - Optional, show Follow Schedule mode switch (default: true)
-//     "devices" : [
-//        { "deviceID": "123456789", "name" : "Main Floor Thermostat" },
-//        { "deviceID": "987654321", "name" : "Upper Floor Thermostat" }
-//     ]
-// }
-
-/*jslint node: true */
 'use strict';
+
+// homebridge-tcc-fan-plus — Honeywell Total Connect Comfort (TCC) thermostat fan
+// modes as HomeKit switches. Dynamic platform: accessories are cached by
+// Homebridge, restored on start, added/removed to match the config.
 
 const tcc = require('./lib/tcc.js');
 
-let Accessory, Service, Characteristic, UUIDGen;
+const PLUGIN_NAME   = 'homebridge-tcc-fan-plus';
+const PLATFORM_NAME = 'tcc-fan';
 
-let myAccessories = [];
-let session;
-let updating = false;
+const { FanMode } = tcc;
 
-// Fan modes
-const MODE_AUTO            = 0;
-const MODE_ON              = 1;
-const MODE_CIRCULATE       = 2;
-const MODE_FOLLOW_SCHEDULE = 3;
-
-module.exports = function(homebridge) {
-    Accessory      = homebridge.platformAccessory;
-    Service        = homebridge.hap.Service;
-    Characteristic = homebridge.hap.Characteristic;
-    UUIDGen        = homebridge.hap.uuid;
-
-    homebridge.registerPlatform('homebridge-tcc-fan', 'tcc-fan', tccPlatform);
+const MODE_LABELS = {
+    [FanMode.AUTO]:            'Auto',
+    [FanMode.ON]:              'On',
+    [FanMode.CIRCULATE]:       'Circulate',
+    [FanMode.FOLLOW_SCHEDULE]: 'Follow Schedule',
 };
 
-function tccPlatform(log, config, api) {
-    this.username = config['username'];
-    this.password = config['password'];
-    this.refresh  = config['refresh'] || 60;
-    this.debug    = config['debug']   || false;
-    this.log      = log;
-    this.devices  = config['devices'];
+// One stateful switch per fan mode; exactly one is on at a time.
+const MODE_SWITCHES = [
+    { key: 'showAuto',           mode: FanMode.AUTO,            subtype: 'mode-auto' },
+    { key: 'showOn',             mode: FanMode.ON,              subtype: 'mode-on' },
+    { key: 'showCirculate',      mode: FanMode.CIRCULATE,       subtype: 'mode-circulate' },
+    { key: 'showFollowSchedule', mode: FanMode.FOLLOW_SCHEDULE, subtype: 'mode-follow-schedule' },
+];
 
-    // Legacy on/off fan toggle — off by default in favour of mode switches
-    this.showFanControl = config['showFanControl'] || false;
+const DEFAULT_REFRESH_S  = 60;
+const MIN_REFRESH_S      = 10;
+// TCC keeps reporting the old mode for a while after a change is accepted;
+// ignore disagreeing poll results for this long after a successful command.
+const COMMAND_SETTLE_MS  = 20000;
+const LOGIN_RETRY_MIN_MS = 30 * 1000;
+const LOGIN_RETRY_MAX_MS = 15 * 60 * 1000;
 
-    // Stateful mode switches — all on by default
-    this.showAuto           = config['showAuto']           !== false;
-    this.showOn             = config['showOn']             !== false;
-    this.showCirculate      = config['showCirculate']      !== false;
-    this.showFollowSchedule = config['showFollowSchedule'] !== false;
+class LoginBackoffError extends Error {
+    constructor(waitMs) {
+        super(`waiting ${Math.ceil(waitMs / 1000)}s before retrying the TCC login`);
+        this.name = 'LoginBackoffError';
+    }
 }
 
-tccPlatform.prototype = {
-    accessories: function(callback) {
-        this.log('Logging into tcc...');
-        const that = this;
+function errorMessage(err) {
+    return (err && err.message) || String(err);
+}
 
-        tcc.setCharacteristic(Characteristic);
-        tcc.setDebug(this.debug);
+function isTimeout(err) {
+    return !!err && (err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT' || /timeout/i.test(err.message || ''));
+}
 
-        tcc.login(that.username, that.password).then(function(login) {
-            that.log('Logged into tcc!', that.devices);
-            session = login;
+function isAuthError(err) {
+    if (err instanceof tcc.SessionExpiredError) return true;
+    const status = err && err.response && err.response.status;
+    return status === 401 || status === 403;
+}
 
-            const requests = that.devices.map(device => {
-                return new Promise(resolve => {
-                    session.CheckDataSession(device.deviceID, function(err, deviceData) {
-                        if (err) {
-                            that.log('Create Device Error', err);
-                            resolve();
-                        } else {
-                            const newAccessory = new tccAccessory(
-                                that.log, device.name, deviceData,
-                                that.username, that.password, device.deviceID, that.debug,
-                                that.showFanControl, that.showAuto, that.showOn,
-                                that.showCirculate, that.showFollowSchedule
-                            );
-                            myAccessories.push(newAccessory);
-                            resolve();
-                        }
-                    });
-                });
-            });
+// Returns normalized settings, or null (with problems logged) if the plugin
+// is not fully configured. An unconfigured plugin does nothing at all.
+function parseConfig(config, log) {
+    const problems = [];
+    const username = typeof config.username === 'string' ? config.username.trim() : '';
+    const password = typeof config.password === 'string' ? config.password : '';
+    if (!username) problems.push('"username" is missing');
+    if (!password) problems.push('"password" is missing');
 
-            return Promise.all(requests).then(() => {
-                callback(myAccessories);
-                that.periodicUpdate();
-                setInterval(that.periodicUpdate.bind(that), that.refresh * 1000);
-            });
-        }).catch(function(err) {
-            that.log('Error during Login:', err);
-            callback(err);
+    const devices = [];
+    if (!Array.isArray(config.devices) || config.devices.length === 0) {
+        problems.push('"devices" needs at least one { deviceID, name } entry');
+    } else {
+        config.devices.forEach((d, i) => {
+            const deviceID = d && (typeof d.deviceID === 'number' || typeof d.deviceID === 'string')
+                ? String(d.deviceID).trim() : '';
+            const name = d && typeof d.name === 'string' ? d.name.trim() : '';
+            if (!deviceID || !name) {
+                log.warn(`Ignoring devices[${i}]: it needs both "deviceID" and "name".`);
+                return;
+            }
+            devices.push({ deviceID, name });
         });
-    }
-};
-
-function updateStatus(that, accessory, data) {
-    const latestData = data && data.latestData;
-    if (!latestData || !latestData.hasFan || !latestData.fanData || !latestData.fanData.fanModeOnAllowed) return;
-
-    const mode = latestData.fanData.fanMode;
-
-    // Update legacy on/off fan service
-    if (accessory.fanService) {
-        accessory.fanService.getCharacteristic(Characteristic.On)
-            .updateValue(tcc.toHomeBridgeFanSystem(mode));
+        if (devices.length === 0) problems.push('no usable entries in "devices"');
     }
 
-    // Update all mode switches — exactly one will be on
-    accessory.updateAllSwitches(mode);
+    if (problems.length) {
+        log.warn(`Not configured (${problems.join('; ')}). The plugin will stay idle until this is fixed in the Homebridge UI.`);
+        return null;
+    }
+
+    let refresh = Number.parseInt(config.refresh, 10);
+    if (!Number.isFinite(refresh)) refresh = DEFAULT_REFRESH_S;
+    refresh = Math.max(MIN_REFRESH_S, refresh);
+
+    return {
+        username,
+        password,
+        devices,
+        refresh,
+        debug:              config.debug === true,
+        showFanControl:     config.showFanControl === true,
+        showAuto:           config.showAuto !== false,
+        showOn:             config.showOn !== false,
+        showCirculate:      config.showCirculate !== false,
+        showFollowSchedule: config.showFollowSchedule !== false,
+    };
 }
 
-tccPlatform.prototype.periodicUpdate = function() {
-    if (this.debug) this.log('periodicUpdate');
-    updateValues(this);
-};
+class TccFanPlatform {
+    constructor(log, config, api) {
+        this.log = log;
+        this.api = api;
+        this.cachedAccessories = new Map(); // UUID → PlatformAccessory restored from cache
+        this.devices = new Map();           // UUID → TccFanDevice
+        this.session = null;
+        this.loginInFlight = null;
+        this.loginFailures = 0;
+        this.everLoggedIn = false;
+        this.nextLoginAt = 0;
+        this.pollTimer = null;
+        this.refreshSoonTimer = null;
+        this.polling = false;
+        this.stopped = false;
 
-function updateValues(that) {
-    if (that.debug) that.log('updateValues', myAccessories.length);
+        this.settings = parseConfig(config || {}, log);
+        const verbose = this.settings && this.settings.debug;
+        this.debug = (...args) => (verbose ? log.info('[debug]', ...args) : log.debug(...args));
+        tcc.setLogger({
+            debug: this.debug,
+            info:  (...a) => log.info(...a),
+            warn:  (...a) => log.warn(...a),
+            error: (...a) => log.error(...a),
+        });
 
-    myAccessories.forEach(function(accessory) {
-        session.CheckDataSession(accessory.deviceID, function(err, deviceData) {
-            if (err) {
-                that.log('ERROR: UpdateValues', accessory.name, err);
-                tcc.login(that.username, that.password).then(function(login) {
-                    that.log('Re-logged into tcc after error');
-                    session = login;
-                }).catch(function(loginErr) {
-                    that.log('Error during re-login:', loginErr);
-                });
-            } else {
-                if (that.debug) that.log('Update Values', accessory.name, deviceData);
-
-                if (!tcc.deepEquals(deviceData, accessory.device)) {
-                    if (that.debug) that.log('Change', accessory.name, tcc.diff(accessory.device, deviceData));
-                    accessory.device = deviceData;
-                    updateStatus(that, accessory, deviceData);
-                } else {
-                    if (that.debug) that.log('No change', accessory.name);
-                }
+        api.on('didFinishLaunching', () => {
+            try {
+                this.start();
+            } catch (err) {
+                this.log.error('Failed to start:', errorMessage(err));
             }
         });
-    });
-}
-
-function tccAccessory(log, name, deviceData, username, password, deviceID, debug,
-    showFanControl, showAuto, showOn, showCirculate, showFollowSchedule) {
-
-    const uuid = UUIDGen.generate(name);
-    this.newAccessory = new Accessory(name, uuid);
-
-    this.log      = log;
-    this.name     = name;
-    this.device   = deviceData;
-    this.username = username;
-    this.password = password;
-    this.deviceID = deviceID;
-    this.debug    = debug;
-
-    this.showFanControl     = showFanControl;
-    this.showAuto           = showAuto;
-    this.showOn             = showOn;
-    this.showCirculate      = showCirculate;
-    this.showFollowSchedule = showFollowSchedule;
-
-    // Map of mode number → Switch service, used for mutual exclusion updates
-    this.modeServices = {};
-
-    this.log('Adding TCC Device', name, deviceID);
-}
-
-tccAccessory.prototype.getCurrentMode = function() {
-    const fanData = this.device && this.device.latestData && this.device.latestData.fanData;
-    return fanData ? fanData.fanMode : MODE_AUTO;
-};
-
-// Push the correct on/off state to every mode switch without triggering set handlers
-tccAccessory.prototype.updateAllSwitches = function(mode) {
-    for (const [modeKey, svc] of Object.entries(this.modeServices)) {
-        svc.getCharacteristic(Characteristic.On).updateValue(Number(modeKey) === mode);
+        api.on('shutdown', () => this.stop());
     }
-};
 
-tccAccessory.prototype.setFanMode = function(mode, callback) {
-    const that = this;
-
-    if (updating) {
-        callback(null);
-        return;
+    // Called by Homebridge for each cached accessory before didFinishLaunching
+    configureAccessory(accessory) {
+        this.cachedAccessories.set(accessory.UUID, accessory);
     }
-    updating = true;
 
-    that.log('Setting fan mode for', this.name, 'to', mode);
+    start() {
+        if (!this.settings) return; // not configured: leave everything untouched
+        this.syncAccessories();
+        if (this.devices.size === 0) return;
+        this.poll();
+        this.pollTimer = setInterval(() => this.poll(), this.settings.refresh * 1000);
+    }
 
-    // Use the existing session — no need to re-login on every tap.
-    // Only re-login if the request fails (e.g. session expired).
-    session.setFanSwitch(that.deviceID, mode)
-        .then(function() {
-            that.log('Fan mode set to', mode);
-            updating = false;
-            updateValues(that);
-            callback(null);
-        })
-        .catch(function(err) {
-            that.log('setFanMode failed, attempting re-login:', err.message || err);
-            tcc.login(that.username, that.password)
-                .then(function(newSession) {
-                    session = newSession;
-                    return session.setFanSwitch(that.deviceID, mode);
-                })
-                .then(function() {
-                    that.log('Fan mode set to', mode, '(after re-login)');
-                    updating = false;
-                    updateValues(that);
-                    callback(null);
-                })
-                .catch(function(retryErr) {
-                    that.log('setFanMode failed after re-login:', retryErr.message || retryErr);
-                    updating = false;
-                    callback(retryErr);
-                });
-        });
-};
+    stop() {
+        this.stopped = true;
+        if (this.pollTimer) clearInterval(this.pollTimer);
+        if (this.refreshSoonTimer) clearTimeout(this.refreshSoonTimer);
+        this.pollTimer = null;
+        this.refreshSoonTimer = null;
+    }
 
-tccAccessory.prototype.getServices = function() {
-    const that = this;
-    that.log('getServices', this.name);
+    // UUID formula matches what Homebridge generated for this plugin's accessories
+    // when it was a static platform ("<platform>:<name>"), so upgrading keeps the
+    // same HomeKit accessory (rooms, scenes and automations survive).
+    uuidFor(name) {
+        return this.api.hap.uuid.generate(`${PLATFORM_NAME}:${name}`);
+    }
 
-    const informationService = new Service.AccessoryInformation();
-    informationService
-        .setCharacteristic(Characteristic.Manufacturer, 'Honeywell')
-        .setCharacteristic(Characteristic.Model, this.model || 'TCC Thermostat')
-        .setCharacteristic(Characteristic.Name, this.name)
-        .setCharacteristic(Characteristic.SerialNumber, String(this.deviceID));
+    syncAccessories() {
+        const wanted = new Set();
+        const toRegister = [];
 
-    const returnServices = [informationService];
+        for (const deviceConfig of this.settings.devices) {
+            const uuid = this.uuidFor(deviceConfig.name);
+            if (wanted.has(uuid)) {
+                this.log.warn(`Skipping duplicate device name "${deviceConfig.name}"; names must be unique.`);
+                continue;
+            }
+            wanted.add(uuid);
 
-    const latestData = this.device && this.device.latestData;
-    const hasFan = latestData && latestData.hasFan && latestData.fanData && latestData.fanData.fanModeOnAllowed;
-
-    // Legacy on/off fan toggle
-    if (this.showFanControl) {
-        this.fanService = new Service.Fan(this.name);
-        this.fanService
-            .getCharacteristic(Characteristic.Name)
-            .on('get', cb => cb(null, this.name));
-
-        if (hasFan) {
-            this.fanService
-                .getCharacteristic(Characteristic.On)
-                .on('get', cb => cb(null, tcc.toHomeBridgeFanSystem(this.getCurrentMode())))
-                .on('set', (value, cb) => this.setFanMode(value ? MODE_ON : MODE_AUTO, cb));
+            let accessory = this.cachedAccessories.get(uuid);
+            const isNew = !accessory;
+            if (isNew) {
+                accessory = new this.api.platformAccessory(deviceConfig.name, uuid);
+                this.log.info(`Adding "${deviceConfig.name}" (device ${deviceConfig.deviceID})`);
+            } else {
+                this.debug(`Restoring "${deviceConfig.name}" from cache`);
+            }
+            this.devices.set(uuid, new TccFanDevice(this, accessory, deviceConfig));
+            if (isNew) toRegister.push(accessory);
+            else this.api.updatePlatformAccessories([accessory]);
         }
 
-        returnServices.push(this.fanService);
+        if (toRegister.length) {
+            this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, toRegister);
+        }
+
+        const stale = [...this.cachedAccessories.values()].filter(a => !wanted.has(a.UUID));
+        if (stale.length) {
+            stale.forEach(a => this.log.info(`Removing "${a.displayName}" (no longer in the config)`));
+            this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, stale);
+        }
     }
 
-    if (!hasFan) return returnServices;
+    async getSession() {
+        if (this.session) return this.session;
+        if (!this.loginInFlight) {
+            const wait = this.nextLoginAt - Date.now();
+            if (wait > 0) throw new LoginBackoffError(wait);
 
-    // Stateful, mutually exclusive mode switches
-    const modeDefs = [
-        { key: 'showAuto',           name: 'Auto',            mode: MODE_AUTO,            subtype: 'mode-auto' },
-        { key: 'showOn',             name: 'On',              mode: MODE_ON,              subtype: 'mode-on' },
-        { key: 'showCirculate',      name: 'Circulate',       mode: MODE_CIRCULATE,       subtype: 'mode-circulate' },
-        { key: 'showFollowSchedule', name: 'Follow Schedule', mode: MODE_FOLLOW_SCHEDULE, subtype: 'mode-follow-schedule' },
-    ];
+            this.debug('Logging in to TCC');
+            this.loginInFlight = tcc.login(this.settings.username, this.settings.password)
+                .then(session => {
+                    if (this.loginFailures > 0) this.log.info('Logged in to TCC again');
+                    else if (!this.everLoggedIn) this.log.info('Logged in to TCC');
+                    else this.debug('Logged in to TCC (session renewed)');
+                    this.everLoggedIn = true;
+                    this.session = session;
+                    this.loginFailures = 0;
+                    this.nextLoginAt = 0;
+                    return session;
+                })
+                .catch(cause => {
+                    const err = cause instanceof Error ? cause : new Error(String(cause));
+                    err.tccLoginFailed = true; // already logged here; callers stay quiet
+                    this.loginFailures += 1;
+                    const delay = Math.min(LOGIN_RETRY_MIN_MS * 2 ** (this.loginFailures - 1), LOGIN_RETRY_MAX_MS);
+                    this.nextLoginAt = Date.now() + delay;
+                    this.log.error(`TCC login failed: ${errorMessage(err)} (retrying in ${Math.round(delay / 1000)}s)`);
+                    throw err;
+                })
+                .finally(() => {
+                    this.loginInFlight = null;
+                });
+        }
+        return this.loginInFlight;
+    }
 
-    const currentMode = this.getCurrentMode();
+    invalidateSession(session) {
+        if (this.session === session) this.session = null;
+    }
 
-    modeDefs.forEach(({ key, name, mode, subtype }) => {
-        if (!this[key]) return;
+    // Runs fn(session); if TCC says the session expired, logs in again once and retries.
+    async withSession(fn) {
+        const session = await this.getSession();
+        try {
+            return await fn(session);
+        } catch (err) {
+            if (!isAuthError(err)) throw err;
+            this.debug('TCC session expired; logging in again');
+            this.invalidateSession(session);
+            return fn(await this.getSession());
+        }
+    }
 
-        const svc = new Service.Switch(name, subtype);
-        svc.setCharacteristic(Characteristic.Name, name);
-        svc.setCharacteristic(Characteristic.ConfiguredName, name);
+    // One extra refresh shortly after an uncertain command (doesn't touch the timer)
+    refreshSoon(delayMs = COMMAND_SETTLE_MS + 5000) {
+        if (this.stopped || this.refreshSoonTimer) return;
+        this.refreshSoonTimer = setTimeout(() => {
+            this.refreshSoonTimer = null;
+            this.poll();
+        }, delayMs);
+    }
 
-        svc.getCharacteristic(Characteristic.On)
-            .on('get', cb => cb(null, this.getCurrentMode() === mode))
-            .on('set', (value, cb) => {
-                if (value) {
-                    // User turned this mode on — activate it
-                    this.setFanMode(mode, cb);
-                } else {
-                    // User turned this mode off — fall back to Auto
-                    // (ignored if this switch IS Auto, since Auto turning off = Auto)
-                    this.setFanMode(mode === MODE_AUTO ? MODE_AUTO : MODE_AUTO, cb);
+    async poll() {
+        if (this.polling || this.stopped) return;
+        this.polling = true;
+        try {
+            for (const device of this.devices.values()) {
+                if (this.stopped) break;
+                try {
+                    const data = await this.withSession(s => s.getDeviceData(device.deviceID));
+                    device.applyData(data);
+                } catch (err) {
+                    if (err instanceof LoginBackoffError) {
+                        this.debug(`Skipping refresh: ${err.message}`);
+                        break;
+                    }
+                    if (err && err.tccLoginFailed) break; // already logged by getSession
+                    this.log.warn(`Could not refresh "${device.name}": ${errorMessage(err)}`);
                 }
-            });
+            }
+        } finally {
+            this.polling = false;
+        }
+    }
+}
 
-        // Set initial state
-        svc.getCharacteristic(Characteristic.On).updateValue(currentMode === mode);
+class TccFanDevice {
+    constructor(platform, accessory, deviceConfig) {
+        this.platform = platform;
+        this.accessory = accessory;
+        this.name = deviceConfig.name;
+        this.deviceID = deviceConfig.deviceID;
+        this.mode = null;           // mode shown in HomeKit (null = unknown)
+        this.confirmedMode = null;  // last mode TCC confirmed or accepted
+        this.hasFan = null;
+        this.pending = 0;           // commands not yet answered by TCC
+        this.lastCommand = null;    // { mode, at }
+        this.queue = Promise.resolve();
 
-        this.modeServices[mode] = svc;
-        returnServices.push(svc);
-        that.log(`'${name}' mode switch created`);
-    });
+        accessory.context.deviceID = this.deviceID;
 
-    return returnServices;
+        const { Service, Characteristic } = platform.api.hap;
+        const log = platform.log;
+        const settings = platform.settings;
+
+        accessory.getService(Service.AccessoryInformation)
+            .setCharacteristic(Characteristic.Manufacturer, 'Honeywell')
+            .setCharacteristic(Characteristic.Model, 'TCC Thermostat')
+            .setCharacteristic(Characteristic.SerialNumber, this.deviceID);
+
+        this.modeServices = new Map();
+        for (const def of MODE_SWITCHES) {
+            const label = MODE_LABELS[def.mode];
+            let service = accessory.getServiceById(Service.Switch, def.subtype);
+            if (!settings[def.key]) {
+                if (service) {
+                    accessory.removeService(service);
+                    log.info(`"${this.name}": removed the '${label}' switch (${def.key} is off)`);
+                }
+                continue;
+            }
+            if (!service) {
+                service = accessory.addService(Service.Switch, label, def.subtype);
+                // Only name new switches, so renames made in the Home app stick
+                if (!service.testCharacteristic(Characteristic.ConfiguredName)) {
+                    service.addOptionalCharacteristic(Characteristic.ConfiguredName);
+                }
+                service.setCharacteristic(Characteristic.ConfiguredName, label);
+            }
+            service.getCharacteristic(Characteristic.On)
+                .onGet(() => this.currentMode() === def.mode)
+                .onSet(value => this.requestMode(value ? def.mode : FanMode.AUTO));
+            this.modeServices.set(def.mode, service);
+        }
+
+        // Legacy single on/off toggle: on = On, off = Auto
+        let fan = accessory.getService(Service.Fan);
+        if (!settings.showFanControl) {
+            if (fan) accessory.removeService(fan);
+            this.fanService = null;
+        } else {
+            if (!fan) fan = accessory.addService(Service.Fan, this.name);
+            fan.getCharacteristic(Characteristic.On)
+                .onGet(() => tcc.isFanActive(this.currentMode()))
+                .onSet(value => this.requestMode(value ? FanMode.ON : FanMode.AUTO));
+            this.fanService = fan;
+        }
+    }
+
+    // Current mode for HomeKit reads; "No Response" until TCC has answered.
+    currentMode() {
+        if (this.mode === null) {
+            const { HapStatusError, HAPStatus } = this.platform.api.hap;
+            throw new HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+        }
+        return this.mode;
+    }
+
+    applyData(data) {
+        const mode = tcc.fanModeFrom(data);
+        if (mode === null) {
+            if (this.hasFan !== false) {
+                this.platform.log.warn(`"${this.name}": TCC reports no controllable fan on device ${this.deviceID}.`);
+            }
+            this.hasFan = false;
+            this.mode = null;
+            this.confirmedMode = null;
+            return;
+        }
+        this.hasFan = true;
+
+        if (this.pending > 0) {
+            this.platform.debug(`"${this.name}": ignoring refresh while a command is in flight`);
+            return;
+        }
+        const settling = this.lastCommand
+            && Date.now() - this.lastCommand.at < COMMAND_SETTLE_MS
+            && mode !== this.lastCommand.mode;
+        if (settling) {
+            this.platform.debug(`"${this.name}": TCC still reports ${MODE_LABELS[mode]}; waiting for ${MODE_LABELS[this.lastCommand.mode]}`);
+            return;
+        }
+
+        this.confirmedMode = mode;
+        if (mode !== this.mode) {
+            if (this.mode !== null && !(this.lastCommand && this.lastCommand.mode === mode)) {
+                this.platform.log.info(`"${this.name}": fan mode changed to ${MODE_LABELS[mode] || mode} (outside HomeKit)`);
+            } else {
+                this.platform.debug(`"${this.name}": fan mode is ${MODE_LABELS[mode] || mode}`);
+            }
+            this.mode = mode;
+            this.updateCharacteristics();
+        }
+        this.lastCommand = null;
+    }
+
+    // Optimistically shows the new mode right away, then sends it to TCC in order.
+    // HomeKit gets an immediate answer (TCC can take many seconds); on failure the
+    // switches go back to the last confirmed mode and the error is logged.
+    // The queued work never rejects; this.queue is exposed for tests.
+    requestMode(target) {
+        const label = MODE_LABELS[target];
+        if (this.hasFan === false) {
+            const { HapStatusError, HAPStatus } = this.platform.api.hap;
+            throw new HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+        }
+
+        this.pending += 1;
+        this.mode = target;
+        setImmediate(() => this.updateCharacteristics());
+
+        const run = async () => {
+            this.platform.debug(`"${this.name}": sending fan mode ${label} to TCC`);
+            try {
+                await this.platform.withSession(s => s.setFanMode(this.deviceID, target));
+                this.confirmedMode = target;
+                this.lastCommand = { mode: target, at: Date.now() };
+                this.platform.log.info(`"${this.name}": fan mode set to ${label}`);
+            } catch (err) {
+                if (isTimeout(err)) {
+                    // TCC is slow and may still apply it: keep showing the request and
+                    // let the next refresh report what the thermostat actually did.
+                    this.lastCommand = { mode: target, at: Date.now() };
+                    this.platform.log.warn(`"${this.name}": TCC did not answer in time while setting ${label}; checking the result on the next refresh`);
+                    setImmediate(() => this.platform.refreshSoon());
+                } else {
+                    this.platform.log.error(`"${this.name}": could not set fan mode to ${label}: ${errorMessage(err)}`);
+                    this.mode = this.confirmedMode;
+                    this.updateCharacteristics();
+                }
+            } finally {
+                this.pending -= 1;
+            }
+        };
+        this.queue = this.queue.then(run, run);
+    }
+
+    updateCharacteristics() {
+        if (this.mode === null) return;
+        const { Characteristic } = this.platform.api.hap;
+        for (const [mode, service] of this.modeServices) {
+            service.getCharacteristic(Characteristic.On).updateValue(this.mode === mode);
+        }
+        if (this.fanService) {
+            this.fanService.getCharacteristic(Characteristic.On).updateValue(tcc.isFanActive(this.mode));
+        }
+    }
+}
+
+module.exports = (api) => {
+    api.registerPlatform(PLATFORM_NAME, TccFanPlatform);
 };
+
+// Exposed for tests
+module.exports.TccFanPlatform = TccFanPlatform;
+module.exports.parseConfig = parseConfig;
+module.exports.PLUGIN_NAME = PLUGIN_NAME;
+module.exports.PLATFORM_NAME = PLATFORM_NAME;
