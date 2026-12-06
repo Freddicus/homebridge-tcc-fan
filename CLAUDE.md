@@ -14,7 +14,7 @@ test/*.test.mjs     node:test suites (npm test); real Homebridge API/HAP, faked 
 ## Design (3.x, dynamic platform)
 
 - **UUIDs must stay `api.hap.uuid.generate('tcc-fan:' + device.name)`.** That is exactly what Homebridge generated for 2.x when this was a static platform (`createHAPAccessory`: `${platformType}:${uuid_base || displayName}`), so existing HomeKit accessories, rooms and automations carry over. Changing the formula orphans every user's accessory.
-- `configureAccessory` collects cached accessories; `didFinishLaunching` → `syncAccessories()` restores/adds/removes, then polls every `refresh` s.
+- `configureAccessory` collects cached accessories; `didFinishLaunching` → `syncAccessories()` restores/adds/removes, then polls every `refresh` s (default 300, minimum 60: TCC rate-limits accounts that poll often, and homebridge-tcc shares the account).
 - Unconfigured (no username/password/devices) → log a warning and do nothing (Homebridge verification requirement).
 - Switch `onSet` is optimistic: update HomeKit now, queue the TCC POST per device (never drop taps), revert to `confirmedMode` on failure. Poll results are ignored while a command is pending and for 20 s after one if they disagree (TCC lags).
 - `onGet` throws `HapStatusError(SERVICE_COMMUNICATION_FAILURE)` until the first successful read.
@@ -79,7 +79,7 @@ Plugins install to `/var/lib/homebridge/node_modules/` — installing with `-g` 
   "name": "TCC Fan",
   "username": "your@email.com",
   "password": "yourpassword",
-  "refresh": 60,
+  "refresh": 300,
   "debug": false,
   "showFanControl": false,
   "showAuto": true,

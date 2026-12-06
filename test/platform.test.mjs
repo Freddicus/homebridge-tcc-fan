@@ -240,6 +240,17 @@ test('device IDs must be numeric', () => {
     assert.match(log.lines.warn.join('\n'), /must be the number/);
 });
 
+test('refresh defaults to 300 s and is never below 60 s', () => {
+    const cfg = baseConfig();
+    delete cfg.refresh;
+    assert.equal(parseConfig(cfg, log).refresh, 300);
+    cfg.refresh = 30;
+    assert.equal(parseConfig(cfg, log).refresh, 60);
+    assert.match(log.lines.warn.join('\n'), /below the minimum/);
+    cfg.refresh = 120;
+    assert.equal(parseConfig(cfg, log).refresh, 120);
+});
+
 test('a failed command reverts the switches to the last confirmed mode', async () => {
     const seen = events();
     const platform = makePlatform(baseConfig());

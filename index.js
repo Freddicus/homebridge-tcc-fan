@@ -26,8 +26,11 @@ const MODE_SWITCHES = [
     { key: 'showFollowSchedule', mode: FanMode.FOLLOW_SCHEDULE, subtype: 'mode-follow-schedule' },
 ];
 
-const DEFAULT_REFRESH_S  = 60;
-const MIN_REFRESH_S      = 10;
+// TCC has no published limit, but it rate-limits busy accounts (homebridge-tcc
+// warns below 10 minutes). Fan mode rarely changes outside HomeKit, and every
+// command triggers its own follow-up refresh, so poll gently.
+const DEFAULT_REFRESH_S  = 300;
+const MIN_REFRESH_S      = 60;
 // TCC keeps reporting the old mode for a while after a change is accepted;
 // ignore disagreeing poll results for this long after a successful command.
 const COMMAND_SETTLE_MS  = 20000;
@@ -92,7 +95,10 @@ function parseConfig(config, log) {
 
     let refresh = Number.parseInt(config.refresh, 10);
     if (!Number.isFinite(refresh)) refresh = DEFAULT_REFRESH_S;
-    refresh = Math.max(MIN_REFRESH_S, refresh);
+    if (refresh < MIN_REFRESH_S) {
+        log.warn(`refresh ${refresh} s is below the minimum; using ${MIN_REFRESH_S} s to avoid TCC rate limits`);
+        refresh = MIN_REFRESH_S;
+    }
 
     return {
         username,

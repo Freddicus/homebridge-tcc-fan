@@ -47,7 +47,7 @@ Add a platform entry to your Homebridge `config.json`:
   "name": "TCC Fan",
   "username": "your@email.com",
   "password": "yourpassword",
-  "refresh": 60,
+  "refresh": 300,
   "showAuto": true,
   "showOn": true,
   "showCirculate": true,
@@ -66,7 +66,7 @@ Add a platform entry to your Homebridge `config.json`:
 | `username` | string | required | TCC account email |
 | `password` | string | required | TCC account password |
 | `devices` | array | required | List of `{ deviceID, name }` objects. The device ID is the number at the end of the thermostat's page URL on mytotalconnectcomfort.com (`…/portal/Device/Control/<number>`). The name becomes the HomeKit accessory name; changing it later creates a new accessory |
-| `refresh` | integer | `60` | Seconds between state updates |
+| `refresh` | integer | `300` | Seconds between checks for changes made outside HomeKit (minimum 60). HomeKit changes are confirmed right away regardless. TCC rate-limits accounts that poll too often, especially when homebridge-tcc shares the account, so going below 300 is not recommended |
 | `debug` | boolean | `false` | Enable verbose logging |
 | `showAuto` | boolean | `true` | Show Auto mode switch |
 | `showOn` | boolean | `true` | Show On mode switch |
