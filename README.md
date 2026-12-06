@@ -4,6 +4,8 @@ Homebridge platform plugin for controlling the fan on Honeywell Total Connect Co
 
 Forked from [hacctarr/homebridge-tcc-fan](https://github.com/hacctarr/homebridge-tcc-fan) with additional fan mode switches.
 
+This plugin only handles the **fan mode**. For temperature, heat/cool mode and setpoints, run it alongside [homebridge-tcc](https://github.com/NorthernMan54/homebridge-tcc), which uses the same TCC account.
+
 ## Installation
 
 Install via the Homebridge UI, or manually on the machine running Homebridge:
@@ -63,7 +65,7 @@ Add a platform entry to your Homebridge `config.json`:
 |---|---|---|---|
 | `username` | string | required | TCC account email |
 | `password` | string | required | TCC account password |
-| `devices` | array | required | List of `{ deviceID, name }` objects |
+| `devices` | array | required | List of `{ deviceID, name }` objects. The device ID is the number at the end of the thermostat's page URL on mytotalconnectcomfort.com (`…/portal/Device/Control/<number>`). The name becomes the HomeKit accessory name; changing it later creates a new accessory |
 | `refresh` | integer | `60` | Seconds between state updates |
 | `debug` | boolean | `false` | Enable verbose logging |
 | `showAuto` | boolean | `true` | Show Auto mode switch |
@@ -83,12 +85,12 @@ All four TCC fan modes are exposed as stateful HomeKit switches. Exactly one swi
 | Circulate | 2 | Circulate |
 | Follow Schedule | 3 | Follow Schedule |
 
-Tapping a switch on activates that mode; the other switches turn off. Turning the active switch off returns the fan to Auto. Changes made at the thermostat or in the TCC app show up at the next refresh.
+Tapping a switch on activates that mode; the other switches turn off. Turning the active switch off returns the fan to Auto (turning off Auto itself keeps Auto, since one mode is always active). Turning off a switch that is already off does nothing, so scenes that include several switches behave predictably. Changes made at the thermostat or in the TCC app show up at the next refresh.
 
 ## How it behaves
 
 - **Dynamic platform:** Homebridge caches the accessories, so they keep their place in the Home app across restarts. Devices added to `devices` appear on the next start; devices removed from it are removed from HomeKit. Turning a `show*` option off removes just that switch.
-- **Responsive switches:** a tap updates HomeKit right away and is sent to TCC in the background, in order. If TCC rejects it, the switches go back to the real mode and the error is logged.
+- **Responsive switches:** a tap updates HomeKit right away and is sent to TCC in the background, in order. If TCC rejects it, the switches go back to the real mode and the error is logged. TCC is slow and sometimes applies a change after the request has timed out, so a timeout is not treated as a failure: the switch keeps the requested mode until the next refresh shows what the thermostat actually did.
 - **Sessions:** the plugin logs in once, reuses the session, and logs in again automatically when TCC expires it. If the login fails (wrong password, TCC down), it retries with a growing delay, from 30 seconds up to 15 minutes, instead of hammering the site.
 - **No Response** in the Home app means TCC hasn't answered yet since Homebridge started, or the thermostat reports no controllable fan.
 - **Not configured, no activity:** without a username, password and at least one device, the plugin stays idle.

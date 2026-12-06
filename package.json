@@ -1,7 +1,7 @@
 {
   "name": "homebridge-tcc-fan-plus",
   "displayName": "TCC Fan Plus",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Honeywell Total Connect Comfort (TCC) thermostat fan modes (Auto, On, Circulate, Follow Schedule) as HomeKit switches.",
   "license": "ISC",
   "main": "index.js",
@@ -10,6 +10,7 @@
   },
   "keywords": [
     "homebridge-plugin",
+    "supports-hap",
     "tcc",
     "honeywell",
     "total connect comfort",
@@ -23,12 +24,13 @@
   "bugs": {
     "url": "https://github.com/Freddicus/homebridge-tcc-fan/issues"
   },
+  "homepage": "https://github.com/Freddicus/homebridge-tcc-fan#readme",
   "engines": {
     "node": "^22.0.0 || ^24.0.0 || ^26.0.0",
     "homebridge": "^1.8.0 || ^2.0.0"
   },
   "dependencies": {
-    "axios": "^1.7.0",
+    "axios": "^1.22.0",
     "axios-cookiejar-support": "^2.0.0",
     "tough-cookie": "^4.1.0"
   },
@@ -40,6 +42,7 @@
     "lib/",
     "config.schema.json",
     "README.md",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "LICENSE"
   ]
 }

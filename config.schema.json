@@ -8,18 +8,21 @@
       "name": {
         "title": "Name",
         "type": "string",
-        "default": "TCC Fan",
-        "required": true
+        "default": "TCC Fan"
       },
       "username": {
         "title": "TCC Username / Email",
         "type": "string",
-        "required": true
+        "x-schema-form": {
+          "type": "email"
+        }
       },
       "password": {
         "title": "TCC Password",
         "type": "string",
-        "required": true
+        "x-schema-form": {
+          "type": "password"
+        }
       },
       "refresh": {
         "title": "Refresh Interval (seconds)",
@@ -65,23 +68,34 @@
       "devices": {
         "title": "Devices",
         "type": "array",
-        "required": true,
         "items": {
           "type": "object",
           "properties": {
             "deviceID": {
               "title": "Device ID",
               "type": "string",
-              "required": true
+              "description": "The number at the end of the thermostat page URL on mytotalconnectcomfort.com (…/portal/Device/Control/<number>).",
+              "pattern": "^[0-9]+$"
             },
             "name": {
               "title": "Device Name",
               "type": "string",
-              "required": true
+              "description": "Name shown in HomeKit. Changing it later creates a new HomeKit accessory."
             }
-          }
-        }
+          },
+          "required": [
+            "deviceID",
+            "name"
+          ]
+        },
+        "minItems": 1
       }
-    }
-  }
+    },
+    "required": [
+      "username",
+      "password",
+      "devices"
+    ]
+  },
+  "headerDisplay": "Controls the fan mode of Honeywell Total Connect Comfort thermostats. Pairs well with homebridge-tcc for the rest of the thermostat."
 }
