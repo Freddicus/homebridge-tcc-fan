@@ -76,6 +76,10 @@ function parseConfig(config, log) {
                 log.warn(`Ignoring devices[${i}]: it needs both "deviceID" and "name".`);
                 return;
             }
+            if (!/^\d+$/.test(deviceID)) {
+                log.warn(`Ignoring devices[${i}] ("${name}"): "deviceID" must be the number from the TCC portal URL (…/Device/Control/<number>), got "${deviceID}".`);
+                return;
+            }
             devices.push({ deviceID, name });
         });
         if (devices.length === 0) problems.push('no usable entries in "devices"');
@@ -333,7 +337,7 @@ class TccFanDevice {
             }
             service.getCharacteristic(Characteristic.On)
                 .onGet(() => this.currentMode() === def.mode)
-                .onSet(value => this.requestMode(value ? def.mode : FanMode.AUTO));
+                .onSet(value => this.setModeSwitch(def.mode, value));
             this.modeServices.set(def.mode, service);
         }
 
@@ -346,7 +350,7 @@ class TccFanDevice {
             if (!fan) fan = accessory.addService(Service.Fan, this.name);
             fan.getCharacteristic(Characteristic.On)
                 .onGet(() => tcc.isFanActive(this.currentMode()))
-                .onSet(value => this.requestMode(value ? FanMode.ON : FanMode.AUTO));
+                .onSet(value => this.setFanToggle(value));
             this.fanService = fan;
         }
     }
@@ -358,6 +362,22 @@ class TccFanDevice {
             throw new HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE);
         }
         return this.mode;
+    }
+
+    // A mode switch was turned on or off in HomeKit.
+    // Off only means something for the active mode (fall back to Auto). Scenes also
+    // write "off" to switches that are already off; that must not change the mode.
+    setModeSwitch(mode, on) {
+        if (on) return this.requestMode(mode);
+        if (this.mode === mode && mode !== FanMode.AUTO) return this.requestMode(FanMode.AUTO);
+        setImmediate(() => this.updateCharacteristics()); // nothing to do; show the real state
+    }
+
+    // Legacy on/off toggle: on = On; off = Auto, but only if the fan is running.
+    setFanToggle(on) {
+        if (on) return this.requestMode(FanMode.ON);
+        if (this.mode !== null && tcc.isFanActive(this.mode)) return this.requestMode(FanMode.AUTO);
+        setImmediate(() => this.updateCharacteristics());
     }
 
     applyData(data) {

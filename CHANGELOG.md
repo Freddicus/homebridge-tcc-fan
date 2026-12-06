@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.0.1] - 2026-12-06
+
+### Fixed
+- Turning **off** a switch that was already off (HomeKit scenes do this for every switch they include) no longer changes the fan to Auto. Off only acts on the active mode; turning off the active Auto switch keeps Auto. The legacy on/off toggle only switches to Auto when the fan is actually running
+- Duplicated wording in the login failure message
+
+### Security
+- Updated axios to 1.22 (fixes the published advisories affecting axios ≤ 1.19)
+- The password field is masked in the Homebridge UI
+
+### Changed
+- `config.schema.json`: required fields declared the JSON Schema way (`required` arrays), device IDs must be numeric, and help text explains where to find the device ID
+- Non-numeric device IDs are ignored with a clear warning instead of being sent to TCC
+- `package.json`: added `homepage` and the `supports-hap` keyword; added a LICENSE file (ISC, crediting the original project)
+
 ## [3.0.0] - 2026-12-06
 
 ### Breaking Changes

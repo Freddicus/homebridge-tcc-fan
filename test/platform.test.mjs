@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { HomebridgeAPI } = await import(new URL('../node_modules/homebridge/dist/api.js', import.meta.url));
 const plugin = require('../index.js');
+const { parseConfig } = plugin;
 const tcc = require('../lib/tcc.js');
 const { TccFanPlatform, PLUGIN_NAME, PLATFORM_NAME } = plugin;
 
@@ -198,6 +199,45 @@ test('turning a switch off falls back to Auto', async () => {
     await seen.registered[0].getServiceById(Service.Switch, 'mode-circulate').getCharacteristic(Characteristic.On).handleSetRequest(false);
     await [...platform.devices.values()][0].queue;
     assert.deepEqual(state.sets, [['1811704', 0]]);
+});
+
+test('turning off a switch that is already off changes nothing (scenes do this)', async () => {
+    const seen = events();
+    const platform = makePlatform(baseConfig());
+    api.signalFinished();
+    await flush();
+    const acc = seen.registered[0];
+    const { Service, Characteristic } = api.hap;
+    for (const sub of ['mode-on', 'mode-follow-schedule', 'mode-auto']) {
+        await acc.getServiceById(Service.Switch, sub).getCharacteristic(Characteristic.On).handleSetRequest(false);
+    }
+    await [...platform.devices.values()][0].queue;
+    await flush();
+    assert.deepEqual(state.sets, []);
+    assert.equal(switches(acc)['mode-circulate'], true);
+});
+
+test('turning off the active Auto switch keeps Auto (one mode is always on)', async () => {
+    state.mode = 0;
+    const seen = events();
+    const platform = makePlatform(baseConfig());
+    api.signalFinished();
+    await flush();
+    const acc = seen.registered[0];
+    const { Service, Characteristic } = api.hap;
+    await acc.getServiceById(Service.Switch, 'mode-auto').getCharacteristic(Characteristic.On).handleSetRequest(false);
+    await [...platform.devices.values()][0].queue;
+    await flush();
+    assert.deepEqual(state.sets, []);
+    assert.equal(switches(acc)['mode-auto'], true);
+});
+
+test('device IDs must be numeric', () => {
+    const cfg = baseConfig();
+    cfg.devices = [{ deviceID: 'abc', name: 'Bad' }, { deviceID: 1811704, name: 'Good' }];
+    const settings = parseConfig(cfg, log);
+    assert.deepEqual(settings.devices, [{ deviceID: '1811704', name: 'Good' }]);
+    assert.match(log.lines.warn.join('\n'), /must be the number/);
 });
 
 test('a failed command reverts the switches to the last confirmed mode', async () => {
