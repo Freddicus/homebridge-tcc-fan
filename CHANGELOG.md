@@ -1,6 +1,6 @@
 # Changelog
 
-## [3.0.0] - Unreleased
+## [3.0.0] - 2026-12-06
 
 ### Breaking Changes
 - Requires Node.js 22, 24 or 26 (was `>=18.15.0`)
