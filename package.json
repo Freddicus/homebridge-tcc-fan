@@ -1,7 +1,7 @@
 {
   "name": "homebridge-tcc-fan-plus",
   "displayName": "TCC Fan Plus",
-  "version": "3.0.1",
+  "version": "3.0.2",
   "description": "Honeywell Total Connect Comfort (TCC) thermostat fan modes (Auto, On, Circulate, Follow Schedule) as HomeKit switches.",
   "license": "ISC",
   "main": "index.js",

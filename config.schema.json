@@ -27,8 +27,9 @@
       "refresh": {
         "title": "Refresh Interval (seconds)",
         "type": "integer",
-        "default": 60,
-        "minimum": 10
+        "default": 300,
+        "minimum": 60,
+        "description": "How often to check TCC for fan mode changes made outside HomeKit. Changes you make in HomeKit are confirmed right away regardless. TCC rate-limits accounts that poll too often (more so if another plugin, such as homebridge-tcc, uses the same account), so going below 300 is not recommended."
       },
       "debug": {
         "title": "Enable Debug Logging",

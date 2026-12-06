@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.0.2] - 2026-12-06
+
+### Changed
+- Default `refresh` raised from 60 to 300 seconds, and the minimum from 10 to 60. TCC rate-limits accounts that poll too often (homebridge-tcc warns below 10 minutes, and both plugins usually share one account), and login failures and timeouts were common at 60 s. Changes made in HomeKit are still confirmed right away; only changes made at the thermostat or in the TCC app take up to `refresh` seconds to appear. Existing configs keep their value; a value below 60 is raised to 60 with a warning
+- The Homebridge UI explains the trade-off next to the setting
+
 ## [3.0.1] - 2026-12-06
 
 ### Fixed
