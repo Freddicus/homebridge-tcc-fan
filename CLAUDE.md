@@ -96,7 +96,9 @@ Plugins install to `/var/lib/homebridge/node_modules/` — installing with `-g` 
 
 ## Publishing
 
-Auto-publishes to npm when a GitHub Release is created (`.github/workflows/npm-publish.yml`). Requires an `npm_token` secret in the repo settings.
+Auto-publishes to npm when a GitHub Release is **published** (`.github/workflows/npm-publish.yml`), using npm **Trusted Publishing (OIDC)**: no npm token or repo secret exists or is needed. The `NODE_AUTH_TOKEN: XXXXX-…` in the run log is setup-node's placeholder, and npm's "tokens that bypass 2FA are being restricted" notice is a generic banner — neither means a token is in use. Provenance is attached automatically.
+
+`master` is protected by a ruleset (PR + signed commits + squash only). The repo-admin role may bypass the review requirement for PRs only: `gh pr merge N --squash --admin`.
 
 ## Tests and CI
 
