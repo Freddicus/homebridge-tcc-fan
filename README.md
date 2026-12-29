@@ -1,5 +1,7 @@
 # homebridge-tcc-fan-plus
 
+[![certified-by-homebridge](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/homebridge/plugins/latest/assets/badges/homebridge-tcc-fan-plus.json&style=flat)](https://github.com/homebridge/plugins/wiki/Certified-by-Homebridge)
+
 Homebridge platform plugin for controlling the fan on Honeywell Total Connect Comfort (TCC) thermostats: all four TCC fan modes (Auto, On, Circulate and Follow Schedule) as HomeKit switches. Supports Homebridge v1.8+ and v2.
 
 Forked from [hacctarr/homebridge-tcc-fan](https://github.com/hacctarr/homebridge-tcc-fan) with additional fan mode switches.

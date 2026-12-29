@@ -20,7 +20,7 @@ test/*.test.mjs     node:test suites (npm test); real Homebridge API/HAP, faked 
 - `onGet` throws `HapStatusError(SERVICE_COMMUNICATION_FAILURE)` until the first successful read.
 - `withSession()` retries once after re-login on `SessionExpiredError` / 401 / 403. Login failures back off 30 s → 15 min.
 - Never throw out of timers or event handlers; everything is caught and logged (verification requirement).
-- Homebridge verification criteria: https://github.com/homebridge/plugins/wiki/Verified-Plugins. The automated checker (homebridge/plugins `src/plugin-checks/workspace/index.ts`) also fails a run if any log line contains `Error:`, so log `err.message`, never the error object or stack. It validates `config.schema.json` with Ajv: use `required` arrays, never `"required": true` on fields.
+- Homebridge certification criteria: https://github.com/homebridge/plugins/wiki/Certified-by-Homebridge. The automated checker (homebridge/plugins `src/plugin-checks/workspace/index.ts`) also fails a run if any log line contains `Error:`, so log `err.message`, never the error object or stack. It validates `config.schema.json` with Ajv: use `required` arrays, never `"required": true` on fields.
 
 ## Fan modes
 
