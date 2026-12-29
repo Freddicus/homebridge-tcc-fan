@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [3.0.3] - 2026-12-29
 
 ### Added
 - `package.json`: `funding` link to GitHub Sponsors, which the Homebridge UI shows as a Donate heart
