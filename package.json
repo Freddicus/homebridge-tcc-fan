@@ -4,6 +4,10 @@
   "version": "3.0.2",
   "description": "Honeywell Total Connect Comfort (TCC) thermostat fan modes (Auto, On, Circulate, Follow Schedule) as HomeKit switches.",
   "license": "ISC",
+  "funding": {
+    "type": "github",
+    "url": "https://github.com/sponsors/Freddicus"
+  },
   "main": "index.js",
   "scripts": {
     "test": "node --test \"test/*.test.mjs\""
